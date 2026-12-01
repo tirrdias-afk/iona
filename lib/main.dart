@@ -1,19 +1,62 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:firebase_app_check/firebase_app_check.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 
+import 'ai_client.dart';
 import 'app_settings.dart';
 import 'chat_history.dart';
+import 'firebase_options.dart';
 import 'home_page.dart';
 import 'onboarding/iona_onboarding.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await _initFirebase();
   await initAppSettings();
   runApp(const IodiApp());
+}
+
+/// Ключ Fraud Defense (reCAPTCHA Enterprise) для App Check на вебе (он публичный, не секрет).
+/// Передаётся при сборке: --dart-define=RECAPTCHA_SITE_KEY=...
+const _recaptchaSiteKey = String.fromEnvironment(
+  'RECAPTCHA_SITE_KEY',
+  defaultValue: '6LcWMTwuAAAAAFu4HgIHvon_leSxBe1QkkmqqT2s',
+);
+
+/// Запускает Firebase и App Check. Если что-то не так — приложение всё равно
+/// работает, просто ассистенты отвечают офлайн-фразами.
+Future<void> _initFirebase() async {
+  try {
+    await Firebase.initializeApp(
+      options: DefaultFirebaseOptions.currentPlatform,
+    );
+    final WebProvider? web = !kIsWeb
+        ? null
+        : _recaptchaSiteKey.isNotEmpty
+        ? ReCaptchaEnterpriseProvider(_recaptchaSiteKey)
+        : kDebugMode
+        ? WebDebugProvider() // токен появится в консоли браузера
+        : null;
+    if (kIsWeb && web == null) {
+      debugPrint('RECAPTCHA_SITE_KEY not set — AI assistants are offline');
+      return;
+    }
+    await FirebaseAppCheck.instance.activate(
+      providerWeb: web,
+      providerAndroid: kDebugMode
+          ? const AndroidDebugProvider()
+          : const AndroidPlayIntegrityProvider(),
+    );
+    aiEnabled = true;
+  } catch (e) {
+    debugPrint('Firebase init failed, AI assistants are offline: $e');
+  }
 }
 
 class IodiApp extends StatelessWidget {
@@ -177,9 +220,7 @@ class _AssistantPageState extends State<AssistantPage>
   // у каждого ассистента свой чат
   late final _history = ChatHistory<Msg>({
     for (final p in personas)
-      p.name: <Msg>[
-        if (botMsgs.value) Msg(p.greeting, false),
-      ],
+      p.name: <Msg>[if (botMsgs.value) Msg(p.greeting, false)],
   });
   List<Msg> get _msgs => _history.of(personas[_index].name);
 
@@ -322,10 +363,25 @@ class _AssistantPageState extends State<AssistantPage>
       Temper.sleepy => 1800, // долго раскачивается
       Temper.serious => 600, // отвечает быстро
     };
-    await Future.delayed(Duration(milliseconds: base + _rnd.nextInt(700)));
+    final delay = Future.delayed(
+      Duration(milliseconds: base + _rnd.nextInt(700)),
+    );
+    var (reply, mood) = _replyFor(t, text);
+    if (aiEnabled) {
+      try {
+        final turns = [
+          for (final m in _history.of(personas[i].name))
+            AiTurn(m.text, fromUser: m.fromUser),
+        ];
+        reply = await askPersona(personas[i].name, turns);
+        mood = _moodFor(t, reply);
+      } catch (e) {
+        debugPrint('Gemini error, using offline reply: $e');
+      }
+    }
+    await delay;
     if (!mounted) return;
 
-    final (reply, mood) = _replyFor(t, text);
     setState(() => _thinkingIn = null);
     _addMsg(i, Msg(reply, false));
     final move = t == Temper.serious
@@ -342,8 +398,23 @@ class _AssistantPageState extends State<AssistantPage>
     if (mounted) setState(() => _busy = false);
   }
 
-  // Заглушка вместо настоящего ИИ — потом подключи свой API
-  // (у каждого ассистента будет свой system prompt по характеру).
+  // Настроение аватара для ответа от ИИ — по характеру и содержанию.
+  Mood _moodFor(Temper t, String reply) {
+    final s = reply.toLowerCase();
+    switch (t) {
+      case Temper.cheerful:
+        if (reply.contains('!') && reply.contains('?')) return Mood.surprised;
+        return _rnd.nextBool() ? Mood.happy : Mood.wink;
+      case Temper.sleepy:
+        return s.contains('zz') || s.contains('💤') || s.contains('🥱')
+            ? Mood.sleepy
+            : Mood.idle;
+      case Temper.serious:
+        return Mood.idle;
+    }
+  }
+
+  // Офлайн-ответы: используются, если ключ Gemini не задан или сеть недоступна.
   (String, Mood) _replyFor(Temper t, String raw) {
     final s = raw.toLowerCase();
     T pick<T>(List<T> l) => l[_rnd.nextInt(l.length)];

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "629894807929",
+    "project_id": "iona-3f7b4",
+    "storage_bucket": "iona-3f7b4.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:629894807929:android:fd19e9c8a03537eb4d6fa8",
+        "android_client_info": {
+          "package_name": "com.example.iona"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBHAxXgDJc1j7kn0bgskmiRpsZFBiABHec"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
