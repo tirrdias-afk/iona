@@ -26,7 +26,7 @@ Future<void> main() async {
 /// Передаётся при сборке: --dart-define=RECAPTCHA_SITE_KEY=...
 const _recaptchaSiteKey = String.fromEnvironment(
   'RECAPTCHA_SITE_KEY',
-  defaultValue: '6LcWMTwuAAAAAFu4HgIHvon_leSxBe1QkkmqqT2s',
+  defaultValue: '6LdTOjwuAAAAAMEch_-pr3UTQTRxXcYKRrAs3t1_',
 );
 
 /// Запускает Firebase и App Check. Если что-то не так — приложение всё равно
