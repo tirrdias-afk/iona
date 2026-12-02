@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'app_settings.dart';
+import 'cloud.dart'; // addIntake, currentUser
+import 'intakes.dart';
 import 'main.dart'; // personas, IodiAvatar, AssistantPage
 import 'report_page.dart'; // ReportPage, AccentTheme
 import 'settings_page.dart'; // SettingsPage, settingsAccent
@@ -138,7 +140,10 @@ class _HomePageState extends State<HomePage> {
         pageBuilder: (context, animation, secondaryAnimation) =>
             SettingsPage(onLogout: widget.onLogout),
         transitionsBuilder: (context, anim, secondaryAnimation, child) {
-          final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
+          final curved = CurvedAnimation(
+            parent: anim,
+            curve: Curves.easeOutCubic,
+          );
           return FadeTransition(opacity: curved, child: child);
         },
       ),
@@ -159,13 +164,18 @@ class _HomePageState extends State<HomePage> {
         reverseTransitionDuration: const Duration(milliseconds: 350),
         pageBuilder: (context, animation, secondaryAnimation) => ReportPage(
           theme: themes[index % themes.length],
-          month: (_monthNames[appLang.value] ?? _monthNames['English']!)[
-              now.month - 1],
+          month:
+              (_monthNames[appLang.value] ??
+              _monthNames['English']!)[now.month - 1],
           daysInMonth: daysInMonth,
           startWeekday: startWeekday,
-          weekValues: const [0, 0, 0, 0, 0, 0, 0],
-          streak: 0,
-          usedPercent: 0,
+          weekValues: currentWeek(personas[index].name),
+          // вошёл через Google — реальные приёмы из базы, иначе демо-данные
+          dayDoses: currentUser != null
+              ? lastDays(personas[index].name, 30)
+              : const [],
+          streak: streakFor(personas[index].name),
+          usedPercent: monthPercent(personas[index].name),
           onBack: () => Navigator.of(context).maybePop(),
           onReport: () => ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
@@ -411,8 +421,37 @@ class _DashboardState extends State<_Dashboard>
   double get s => widget.s;
   _Tone get tone => widget.tone;
 
+  String get _name => widget.persona.name;
+  double get _today => doseOn(_name, DateTime.now());
+
+  void _onIntakes() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    intakes.addListener(_onIntakes);
+  }
+
+  // Тап по «норма на сегодня» отмечает приём (+25%), пока нет устройства.
+  Future<void> _logIntake() async {
+    final next = await addIntake(_name);
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text('$_name: ${(next * 100).round()}% нормы на сегодня'),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 2),
+        ),
+      );
+  }
+
   @override
   void dispose() {
+    intakes.removeListener(_onIntakes);
     _c.dispose();
     super.dispose();
   }
@@ -497,6 +536,7 @@ class _DashboardState extends State<_Dashboard>
     final c = persona.color;
     final d = persona.dark;
     final pi2 = 2 * math.pi;
+    final week = currentWeek(persona.name);
 
     return Stack(
       clipBehavior: Clip.none,
@@ -529,6 +569,7 @@ class _DashboardState extends State<_Dashboard>
           h: 164,
           radius: 42,
           color: tone.dark,
+          onTap: _logIntake,
           children: [
             _layers(
               (t) => [
@@ -599,8 +640,10 @@ class _DashboardState extends State<_Dashboard>
                     ),
                     alignment: Alignment.centerLeft,
                     padding: EdgeInsets.only(left: 10 * s),
-                    child: Container(
-                      width: 4 * s,
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 400),
+                      curve: Curves.easeOutCubic,
+                      width: math.max(4, 132 * _today) * s,
                       height: 14 * s,
                       decoration: BoxDecoration(
                         color: tone.dark.withValues(alpha: 0.35),
@@ -610,7 +653,7 @@ class _DashboardState extends State<_Dashboard>
                   ),
                   SizedBox(width: 7 * s),
                   Text(
-                    '0%',
+                    '${(_today * 100).round()}%',
                     style: TextStyle(
                       fontFamily: _pixelFont,
                       fontWeight: FontWeight.bold,
@@ -684,7 +727,7 @@ class _DashboardState extends State<_Dashboard>
               left: 177 * s,
               top: 83 * s,
               child: Text(
-                '0%',
+                '${monthPercent(_name).round()}%',
                 style: TextStyle(
                   fontFamily: _pixelFont,
                   fontWeight: FontWeight.bold,
@@ -742,7 +785,7 @@ class _DashboardState extends State<_Dashboard>
               left: 16 * s,
               bottom: 13 * s,
               child: Text(
-                '0',
+                '${streakFor(_name)}',
                 style: TextStyle(
                   fontFamily: _pixelFont,
                   fontWeight: FontWeight.bold,
@@ -821,7 +864,7 @@ class _DashboardState extends State<_Dashboard>
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  for (final day in const [
+                  for (final (i, day) in const [
                     'ПН',
                     'ВТ',
                     'СР',
@@ -829,18 +872,28 @@ class _DashboardState extends State<_Dashboard>
                     'ПТ',
                     'СБ',
                     'ВС',
-                  ])
+                  ].indexed)
                     Column(
                       children: [
                         Container(
                           width: 21 * s,
                           height: 68 * s,
+                          clipBehavior: Clip.antiAlias,
+                          alignment: Alignment.bottomCenter,
                           decoration: BoxDecoration(
                             color: _barBg,
                             borderRadius: BorderRadius.circular(7 * s),
                             border: Border.all(
                               color: Colors.white.withValues(alpha: 0.03),
                             ),
+                          ),
+                          // заполнение — доля нормы за этот день недели
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 400),
+                            curve: Curves.easeOutCubic,
+                            width: double.infinity,
+                            height: 68 * s * week[i],
+                            color: tone.glow.withValues(alpha: 0.85),
                           ),
                         ),
                         SizedBox(height: 4 * s),

@@ -5,12 +5,14 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 
 import 'app_settings.dart';
+import 'intakes.dart';
 
 /// Вход через Google и хранение данных пользователя в Firestore.
 ///
 /// Структура базы:
 ///   users/{uid}                                   — имя, почта, health info
 ///   users/{uid}/chats/{persona}/messages/{id}     — история чатов
+///   users/{uid}/intakes/{yyyy-MM-dd}              — приёмы: {iodi, vita, iron} 0..1
 ///
 /// Правила доступа — в firestore.rules: каждый видит только свои данные.
 
@@ -83,6 +85,7 @@ Future<void> onSignedIn() async {
   } catch (e) {
     debugPrint('Profile sync failed: $e');
   }
+  await loadIntakes();
   if (!_syncing) {
     _syncing = true;
     settingsUserName.addListener(_pushProfile);
@@ -105,6 +108,7 @@ void _pushProfile() {
 
 Future<void> signOut() async {
   if (!firebaseReady) return;
+  intakes.value = {};
   try {
     await FirebaseAuth.instance.signOut();
   } catch (e) {
@@ -156,4 +160,56 @@ Future<List<({String text, bool fromUser})>> loadChat(
     debugPrint('Chat load failed: $e');
     return const [];
   }
+}
+
+CollectionReference<Map<String, dynamic>>? get _intakesCol =>
+    _userDoc?.collection('intakes');
+
+/// Загружает приёмы за последние 60 дней.
+Future<void> loadIntakes() async {
+  final col = _intakesCol;
+  if (col == null) return;
+  try {
+    final from = dayKey(DateTime.now().subtract(const Duration(days: 60)));
+    final q = await col
+        .where(FieldPath.documentId, isGreaterThanOrEqualTo: from)
+        .get();
+    intakes.value = {
+      for (final d in q.docs)
+        d.id: {
+          for (final e in d.data().entries)
+            if (e.value is num) e.key: (e.value as num).toDouble(),
+        },
+    };
+  } catch (e) {
+    debugPrint('Intakes load failed: $e');
+  }
+}
+
+/// Отмечает приём: +[amount] к дневной норме ассистента [persona].
+/// Без входа данные живут только до перезагрузки.
+Future<double> addIntake(
+  String persona, {
+  double amount = intakeStep,
+  DateTime? day,
+}) async {
+  final key = dayKey(day ?? DateTime.now());
+  final current = intakes.value[key]?[persona] ?? 0;
+  final next = addedDose(current, amount);
+  intakes.value = {
+    ...intakes.value,
+    key: {...?intakes.value[key], persona: next},
+  };
+  final col = _intakesCol;
+  if (col != null) {
+    try {
+      await col.doc(key).set({
+        persona: next,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+    } catch (e) {
+      debugPrint('Intake save failed: $e');
+    }
+  }
+  return next;
 }
