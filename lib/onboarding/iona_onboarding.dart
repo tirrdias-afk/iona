@@ -15,11 +15,15 @@ class IonaOnboarding extends StatefulWidget {
     required this.onFinished,
     this.initialPage = OnboardingPage.start,
     this.initialStoryStep = 0,
+    this.onGoogleSignIn,
   });
 
   final VoidCallback onFinished;
   final OnboardingPage initialPage;
   final int initialStoryStep;
+
+  /// Вход через Google на экране логина (текст ошибки или null).
+  final Future<String?> Function()? onGoogleSignIn;
 
   @override
   State<IonaOnboarding> createState() => _IonaOnboardingState();
@@ -45,6 +49,7 @@ class _IonaOnboardingState extends State<IonaOnboarding> {
       case OnboardingPage.login:
         return LoginPage(
           key: const ValueKey('login'),
+          onGoogle: widget.onGoogleSignIn,
           onDone: () {
             if (_page == OnboardingPage.login) _go(OnboardingPage.story);
           },

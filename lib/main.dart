@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:firebase_app_check/firebase_app_check.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -11,6 +12,7 @@ import 'package:flutter/physics.dart';
 import 'ai_client.dart';
 import 'app_settings.dart';
 import 'chat_history.dart';
+import 'cloud.dart';
 import 'firebase_options.dart';
 import 'home_page.dart';
 import 'onboarding/iona_onboarding.dart';
@@ -19,6 +21,8 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await _initFirebase();
   await initAppSettings();
+  // уже вошёл раньше — подтягиваем профиль из облака
+  if (currentUser != null) unawaited(onSignedIn());
   runApp(const IodiApp());
 }
 
@@ -35,6 +39,12 @@ Future<void> _initFirebase() async {
   try {
     await Firebase.initializeApp(
       options: DefaultFirebaseOptions.currentPlatform,
+    );
+    firebaseReady = true;
+    // ждём, пока Firebase восстановит прошлый вход (на вебе это асинхронно)
+    await FirebaseAuth.instance.authStateChanges().first.timeout(
+      const Duration(seconds: 5),
+      onTimeout: () => null,
     );
     final WebProvider? web = !kIsWeb
         ? null
@@ -86,7 +96,8 @@ class _AppRoot extends StatefulWidget {
 }
 
 class _AppRootState extends State<_AppRoot> {
-  bool _onboarded = false;
+  // кто уже вошёл через Google, сразу попадает на главный экран
+  bool _onboarded = currentUser != null;
 
   @override
   Widget build(BuildContext context) {
@@ -100,11 +111,13 @@ class _AppRootState extends State<_AppRoot> {
           ? HomePage(
               key: const ValueKey('home'),
               onLogout: () {
+                unawaited(signOut());
                 if (mounted) setState(() => _onboarded = false);
               },
             )
           : IonaOnboarding(
               key: const ValueKey('onboarding'),
+              onGoogleSignIn: firebaseReady ? signInWithGoogle : null,
               onFinished: () {
                 if (mounted) setState(() => _onboarded = true);
               },
@@ -268,6 +281,26 @@ class _AssistantPageState extends State<AssistantPage>
     _intro.forward();
     _input.addListener(_onType);
     _focus.addListener(_onFocus);
+    unawaited(_loadSavedChats());
+  }
+
+  // Подтягиваем сохранённые чаты из Firestore (если пользователь вошёл).
+  Future<void> _loadSavedChats() async {
+    for (final p in personas) {
+      final saved = await loadChat(p.name);
+      if (!mounted) return;
+      if (saved.isEmpty) continue;
+      setState(() {
+        final list = _history.of(p.name);
+        final greeting = botMsgs.value ? 1 : 0;
+        final fresh = list.skip(greeting).toList();
+        list
+          ..removeRange(greeting, list.length)
+          ..addAll([for (final m in saved) Msg(m.text, m.fromUser)])
+          ..addAll(fresh);
+      });
+    }
+    _scrollDown();
   }
 
   @override
@@ -313,6 +346,7 @@ class _AssistantPageState extends State<AssistantPage>
 
   void _addMsg(int i, Msg m) {
     setState(() => _history.add(personas[i].name, m));
+    saveChatMessage(personas[i].name, m.text, fromUser: m.fromUser);
     if (i == _index) _scrollDown();
   }
 

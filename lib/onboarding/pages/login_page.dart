@@ -10,9 +10,13 @@ import '../widgets/dot_character.dart';
 import '../widgets/shiny_button.dart';
 
 class LoginPage extends StatefulWidget {
-  const LoginPage({super.key, required this.onDone});
+  const LoginPage({super.key, required this.onDone, this.onGoogle});
 
   final VoidCallback onDone;
+
+  /// Настоящий вход через Google. Возвращает текст ошибки или null при успехе.
+  /// Если не задан — кнопка просто ведёт дальше (как раньше).
+  final Future<String?> Function()? onGoogle;
 
   @override
   State<LoginPage> createState() => _LoginPageState();
@@ -57,9 +61,27 @@ class _LoginPageState extends State<LoginPage>
       _busy = id;
       _busyAt = _sec;
     });
+    final google = widget.onGoogle;
+    if (id == 1 && google != null) {
+      unawaited(_googleLogin(google));
+      return;
+    }
     _loginTimer = Timer(const Duration(milliseconds: 1400), () {
       if (mounted && _busy == id) widget.onDone();
     });
+  }
+
+  Future<void> _googleLogin(Future<String?> Function() google) async {
+    final error = await google();
+    if (!mounted) return;
+    if (error == null) {
+      widget.onDone();
+      return;
+    }
+    setState(() => _busy = null);
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text(error), behavior: SnackBarBehavior.floating),
+    );
   }
 
   void _poke(Offset local) {
